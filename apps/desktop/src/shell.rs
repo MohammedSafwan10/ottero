@@ -32,11 +32,11 @@ use crate::actions::{
     FindNext, FindPrevious, FocusFinish, FocusReset, FocusToggle, GeneratePassword, GoCalendar,
     GoDeveloper, GoFocus, GoHabits, GoNotes, GoPasswords, GoSettings, GoTasks, GoToday,
     ImportCalendar, ImportNotes, ImportProjectEnvironment, LockVault, NewDeveloperProject,
-    NewEvent, NewHabit, NewLogin, NewNote, NewProject, NewProjectSecrets, NewTask,
-    OpenCommandPalette, OpenDailyNote, PasteProjectEnvironment, RestartToUpdate,
-    RestoreVaultBackup, ShowDeletedEvents, ShowVaultArchives, ToggleArchivedDeveloperProjects,
-    ToggleListPanel, ToggleMarkdownSource, ToggleSidebar, UseAccountForPasswords, UseDarkTheme,
-    UseLightTheme, UseSystemTheme,
+    NewEvent, NewHabit, NewLogin, NewNote, NewPrivateNote, NewProject, NewProjectSecrets, NewTask,
+    OpenCommandPalette, OpenDailyNote, OpenPrivateNotes, OpenProjectPrivateNotes,
+    PasteProjectEnvironment, RestartToUpdate, RestoreVaultBackup, ShowDeletedEvents,
+    ShowVaultArchives, ToggleArchivedDeveloperProjects, ToggleListPanel, ToggleMarkdownSource,
+    ToggleSidebar, UseAccountForPasswords, UseDarkTheme, UseLightTheme, UseSystemTheme,
 };
 use crate::focus::FocusController;
 use crate::library::{Library, LibraryEvent};
@@ -1133,6 +1133,24 @@ fn palette_commands() -> Vec<(CommandItem, Box<dyn Action>)> {
             &["create", "write"],
         ),
         cmd(
+            "New private note",
+            Lucide::LockKeyhole,
+            Box::new(NewPrivateNote),
+            &["secure", "paste"],
+        ),
+        cmd(
+            "Open private notes",
+            Lucide::LockKeyhole,
+            Box::new(OpenPrivateNotes),
+            &["vault", "notes"],
+        ),
+        cmd(
+            "Open project private notes",
+            Lucide::LockKeyhole,
+            Box::new(OpenProjectPrivateNotes),
+            &["developer", "setup"],
+        ),
+        cmd(
             "New task",
             Lucide::Plus,
             Box::new(NewTask),
@@ -1555,6 +1573,36 @@ pub fn register_commands(cx: &mut App) {
         with_shell(cx, |s, w, cx| s.open_command_palette(w, cx))
     });
     cx.on_action(|_: &NewNote, cx| with_shell(cx, |s, w, cx| s.new_note(w, cx)));
+    cx.on_action(|_: &NewPrivateNote, cx| {
+        with_shell(cx, |s, w, cx| {
+            let project = (s.route == Route::Developer)
+                .then(|| s.developer.read(cx).selected())
+                .flatten();
+            crate::views::passwords::open_private_notes(s.library.clone(), project, true, w, cx);
+        });
+    });
+    cx.on_action(|_: &OpenPrivateNotes, cx| {
+        with_shell(cx, |s, w, cx| {
+            crate::views::passwords::open_private_notes(s.library.clone(), None, false, w, cx);
+        });
+    });
+    cx.on_action(|_: &OpenProjectPrivateNotes, cx| {
+        with_shell(cx, |s, w, cx| {
+            if s.route == Route::Developer
+                && let Some(project) = s.developer.read(cx).selected()
+            {
+                crate::views::passwords::open_private_notes(
+                    s.library.clone(),
+                    Some(project),
+                    false,
+                    w,
+                    cx,
+                );
+            } else {
+                ottero_ui::feedback::info_toast("Select a project in Developer first.", w, cx);
+            }
+        });
+    });
     cx.on_action(|_: &NewTask, cx| with_shell(cx, |s, w, cx| s.new_task(w, cx)));
     cx.on_action(|_: &GoToday, cx| with_shell(cx, |s, w, cx| s.navigate(Route::Today, w, cx)));
     cx.on_action(|_: &GoNotes, cx| with_shell(cx, |s, w, cx| s.navigate(Route::Notes, w, cx)));

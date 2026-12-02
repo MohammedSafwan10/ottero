@@ -553,6 +553,7 @@ private fun DestinationContent(
             contentPadding = contentPadding,
             onOpenNote = onOpenNote,
             onCreateNote = onCreateNote,
+            onOpenSettings = onOpenSettings,
         )
 
         Destination.Tasks -> TasksScreen(

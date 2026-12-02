@@ -106,6 +106,7 @@ const HEADER_HEIGHT: f32 = 1.75;
 
 pub struct PasswordsView {
     library: Entity<Library>,
+    draft_after_unlock: bool,
     filter: VaultFilter,
     /// Tag chosen in the sidebar (narrows any filter).
     tag: Option<String>,
@@ -214,6 +215,7 @@ impl PasswordsView {
                     this.selected = None;
                     this.refresh(window, cx);
                 }
+                PaneEvent::PrivateEditFinished => window.focus(&this.focus, cx),
             }),
         ];
         let tick = cx.spawn_in(window, async move |this, cx| {
@@ -227,6 +229,7 @@ impl PasswordsView {
         });
         let mut this = Self {
             library,
+            draft_after_unlock: false,
             filter: VaultFilter::All,
             search,
             ids: Vec::new(),
@@ -384,6 +387,14 @@ impl PasswordsView {
 
     /// Where focus goes when the screen opens: the field that matters.
     pub fn focus_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.draft_after_unlock && self.screen(cx) == Screen::Unlocked {
+            self.draft_after_unlock = false;
+            self.new_item(ItemKind::Note, window, cx);
+            return;
+        }
+        if self.pane.read(cx).is_editing() && matches!(self.filter, VaultFilter::PrivateNotes(_)) {
+            return;
+        }
         let input = match self.screen(cx) {
             Screen::Setup => &self.master,
             Screen::Locked | Screen::Link => &self.unlock,
@@ -423,6 +434,8 @@ impl PasswordsView {
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.library.read(cx).vault_state();
         if state != LockState::Unlocked {
+            let restore_focus = matches!(self.filter, VaultFilter::PrivateNotes(_))
+                && self.focus.contains_focused(window, cx);
             // Locked: drop every trace of plaintext the screen holds, drafts too.
             self.ids.clear();
             self.rows.clear();
@@ -433,6 +446,9 @@ impl PasswordsView {
             self.recovery_saved = false;
             self.pane.update(cx, |p, cx| p.discard(window, cx));
             self.search.update(cx, |i, cx| i.set_value("", window, cx));
+            if restore_focus {
+                self.focus_primary(window, cx);
+            }
             cx.notify();
             return;
         }
@@ -516,6 +532,10 @@ impl PasswordsView {
     // Navigation must keep an invalid draft open so the user can correct it.
     pub(crate) fn flush_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.pane.read(cx).is_editing() {
+            if matches!(self.filter, VaultFilter::PrivateNotes(_)) {
+                ottero_ui::feedback::info_toast("Save or cancel the open note first.", window, cx);
+                return false;
+            }
             self.pane.update(cx, |p, cx| p.save(window, cx));
         }
         !self.pane.read(cx).is_editing()
@@ -1197,9 +1217,12 @@ impl PasswordsView {
                         .primary()
                         .w_full()
                         .label("Sign in…")
-                        .on_click(|_, window, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if matches!(this.filter, VaultFilter::PrivateNotes(_)) {
+                                window.close_dialog(cx);
+                            }
                             window.dispatch_action(Box::new(crate::actions::SignInToCloud), cx)
-                        }),
+                        })),
                 )
                 .child(Self::recovery_link("vault-forgot", fallback_label, cx)),
             Screen::OtherAccount(linked, current) => v_flex()
@@ -1218,9 +1241,12 @@ impl PasswordsView {
                     Button::new("vault-other-account")
                         .w_full()
                         .label("Account settings…")
-                        .on_click(|_, window, cx| {
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if matches!(this.filter, VaultFilter::PrivateNotes(_)) {
+                                window.close_dialog(cx);
+                            }
                             window.dispatch_action(Box::new(crate::actions::OpenAccountSettings), cx)
-                        }),
+                        })),
                 )
                 .child(Self::recovery_link("vault-forgot", fallback_label, cx)),
             _ => v_flex()
@@ -1301,7 +1327,14 @@ impl PasswordsView {
             return;
         }
         self.selected = None;
-        self.pane.update(cx, |p, cx| p.start_new(kind, window, cx));
+        let private = matches!(self.filter, VaultFilter::PrivateNotes(_));
+        self.pane.update(cx, |p, cx| {
+            if private {
+                p.start_private_note(window, cx);
+            } else {
+                p.start_new(kind, window, cx);
+            }
+        });
         cx.notify();
     }
 
@@ -1432,6 +1465,7 @@ impl PasswordsView {
             VaultFilter::All => "All items",
             VaultFilter::Favorites => "Favorites",
             VaultFilter::Kind(k) => k.plural(),
+            VaultFilter::PrivateNotes(_) => "Private notes",
             VaultFilter::Codes => "One-time codes",
             VaultFilter::Health => "Password health",
             VaultFilter::Trash => "Trash",
@@ -1440,6 +1474,7 @@ impl PasswordsView {
 
     fn list_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
+        let private = matches!(self.filter, VaultFilter::PrivateNotes(_));
         let count = self.ids.len();
         let view = cx.entity().downgrade();
         let new_menu = Button::new("vault-new")
@@ -1548,6 +1583,10 @@ impl PasswordsView {
             let searching = !self.search.read(cx).value().is_empty();
             match (searching, self.filter) {
                 (true, _) => ("No matches", "Try another word, or clear the search."),
+                (_, VaultFilter::PrivateNotes(_)) => (
+                    "No private notes yet",
+                    "Create a private note and paste everything into one box.",
+                ),
                 (_, VaultFilter::Trash) => (
                     "Trash is empty",
                     "Items you delete stay here until you empty the trash.",
@@ -1565,7 +1604,7 @@ impl PasswordsView {
             }
         });
         v_flex()
-            .w(rems(22.))
+            .w(rems(if private { 13. } else { 22. }))
             .flex_shrink_0()
             .h_full()
             .border_r_1()
@@ -1604,8 +1643,18 @@ impl PasswordsView {
                                             ),
                                     ),
                             )
-                            .child(new_menu)
-                            .child(more),
+                            .when(private, |row| {
+                                row.child(
+                                    Button::new("private-notes-add")
+                                        .small()
+                                        .icon(Lucide::Plus)
+                                        .tooltip("New private note")
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.new_item(ItemKind::Note, window, cx);
+                                        })),
+                                )
+                            })
+                            .when(!private, |row| row.child(new_menu).child(more)),
                     )
                     .child(
                         h_flex()
@@ -1872,14 +1921,104 @@ impl Render for PasswordsView {
             | Screen::OtherAccount(..)
             | Screen::WrongKey) => self.account_locked(&screen, cx),
             Screen::Recovery => self.recovery_step(cx),
+            Screen::Unlocked if matches!(self.filter, VaultFilter::PrivateNotes(_)) => {
+                let linked = self.library.read(cx).vault_opener() == Some(Opener::Account);
+                let text = if linked {
+                    "Encrypted in the vault. Syncs when Cloud sync is active."
+                } else {
+                    "Encrypted on this device. Link the vault to Ottero Cloud to sync."
+                };
+                v_flex()
+                    .size_full()
+                    .child(
+                        div()
+                            .px_3()
+                            .pb_2()
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(text),
+                    )
+                    .child(div().flex_1().min_h_0().child(self.unlocked(window, cx)))
+                    .into_any_element()
+            }
             Screen::Unlocked => self.unlocked(window, cx),
         };
         div()
             .id("passwords")
             .track_focus(&self.focus)
             .size_full()
+            .when(
+                matches!(self.filter, VaultFilter::PrivateNotes(_)),
+                |panel| {
+                    panel.on_action(|_: &gpui_kit::base::input::Escape, window, cx| {
+                        window.dispatch_action(Box::new(gpui_kit::component::dialog::Cancel), cx);
+                    })
+                },
+            )
             .child(body)
     }
+}
+
+/// Opens the vault's plain notes in a panel over the current workspace.
+pub fn open_private_notes(
+    library: Entity<Library>,
+    project: Option<ottero_core::ProjectId>,
+    create: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let view = cx.new(|cx| {
+        let mut view = PasswordsView::new(library, window, cx);
+        view.filter = VaultFilter::PrivateNotes(project);
+        view.draft_after_unlock = create;
+        view.pane
+            .update(cx, |pane, _| pane.configure_private_notes(project));
+        view.refresh(window, cx);
+        view
+    });
+    let focus = view.downgrade();
+    window.open_dialog(cx, move |dialog, window, _| {
+        let size = window.viewport_size();
+        let on_cancel = view.clone();
+        dialog
+            .title(if project.is_some() {
+                "Private project notes"
+            } else {
+                "Private notes"
+            })
+            .w((size.width - gpui_kit::px(40.)).min(gpui_kit::px(880.)))
+            .overlay_closable(false)
+            .on_cancel(move |_, window, cx| {
+                let panel = on_cancel.read(cx);
+                let message = if panel.recovery.is_some()
+                    || panel.busy
+                        && matches!(panel.screen(cx), Screen::Setup | Screen::SetupWithAccount)
+                {
+                    Some("Finish setting up the vault before closing.")
+                } else if panel.pane.read(cx).is_editing() {
+                    Some("Save or cancel the open note first.")
+                } else {
+                    None
+                };
+                if let Some(message) = message {
+                    ottero_ui::feedback::info_toast(message, window, cx);
+                }
+                message.is_none()
+            })
+            .child(
+                div()
+                    .h((size.height - gpui_kit::px(180.))
+                        .clamp(gpui_kit::px(260.), gpui_kit::px(600.)))
+                    .min_h_0()
+                    .child(view.clone()),
+            )
+    });
+    window.defer(cx, move |window, cx| {
+        _ = focus.update(cx, |view, cx| view.focus_primary(window, cx));
+    });
 }
 
 /// Opens "Change master password". Only while unlocked.

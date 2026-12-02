@@ -104,6 +104,14 @@ be described as proven merely because a clean upgrade passed.
   Restore needs an unlocked vault, adds copies with new IDs, and skips items
   identical to live ones.
 
+## Private notes
+
+Private notes opened from Notes or Developer are vault items. The title,
+body and optional project association are encrypted together on disk.
+Private notes are excluded from ordinary Notes search and export. The
+account-linked vault uses end-to-end encrypted sync when Cloud sync is
+active. A local vault keeps its private notes on that device.
+
 ## Developer projects and environment secrets
 
 - Developer project names, links, local folder references and setup notes are

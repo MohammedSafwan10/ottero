@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +41,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -88,6 +90,7 @@ fun NotesListScreen(
     contentPadding: PaddingValues,
     onOpenNote: (String) -> Unit,
     onCreateNote: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val palette = LocalOtteroPalette.current
     val feedback = LocalOtteroFeedback.current
@@ -97,6 +100,18 @@ fun NotesListScreen(
     var tags by remember { mutableStateOf<List<TagCount>>(emptyList()) }
     var notes by remember { mutableStateOf<List<NoteListItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var showPrivateNotes by remember { mutableStateOf(false) }
+
+    if (showPrivateNotes) {
+        PrivateNotesSheet(
+            engine = engine,
+            onDismiss = { showPrivateNotes = false },
+            onOpenSettings = {
+                showPrivateNotes = false
+                onOpenSettings()
+            },
+        )
+    }
 
     LaunchedEffect(engine) {
         combine(
@@ -176,6 +191,17 @@ fun NotesListScreen(
                     unfocusedTextColor = palette.ink,
                 ),
             )
+        }
+
+        item(key = "private-notes", contentType = "shortcut") {
+            OutlinedButton(
+                onClick = { showPrivateNotes = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Private notes")
+            }
         }
 
         if (tags.isNotEmpty() && query.isBlank()) {

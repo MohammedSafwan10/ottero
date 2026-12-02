@@ -427,6 +427,10 @@ class OtteroEngine(private val mobile: OtteroMobile) {
         mobile.vaultGetItem(id)
     }
 
+    suspend fun vaultListPrivateNotes(): List<VaultEntrySummary> = withContext(dbDispatcher) {
+        mobile.vaultListPrivateNotes()
+    }
+
     suspend fun vaultSaveLogin(
         id: String?,
         title: String,
@@ -477,8 +481,9 @@ class OtteroEngine(private val mobile: OtteroMobile) {
         id: String?,
         title: String,
         notes: String,
+        expectedUpdatedAt: Long? = null,
     ): VaultEntryDetail = withContext(dbDispatcher) {
-        mobile.vaultSaveSecureNote(id, title, notes).also { notifyMutation() }
+        mobile.vaultSaveSecureNote(id, title, notes, expectedUpdatedAt).also { notifyMutation() }
     }
 
     suspend fun vaultToggleFavorite(id: String): Boolean = withContext(dbDispatcher) {

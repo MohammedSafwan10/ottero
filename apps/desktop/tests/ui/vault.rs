@@ -2135,3 +2135,69 @@ fn focus_timer_attaches_to_tasks_persists_and_shows_header_pill_off_screen(
         .expect("window");
     assert!(pill_hidden, "header pill should hide when idle");
 }
+
+#[gpui_kit::test]
+fn private_project_note_pastes_directly_and_reopens_from_notes(cx: &mut TestAppContext) {
+    use ottero_core::vault::lock::LockState;
+    use ottero_desktop::actions::{
+        GoDeveloper, GoNotes, LockVault, NewPrivateNote, OpenPrivateNotes,
+    };
+    use ottero_desktop::vault::{VaultFilter, VaultSort};
+
+    let app = unlocked_vault(cx);
+    let lib = library(&app, cx);
+    let project = lib.update(cx, |lib, cx| {
+        lib.create_developer_project("Home server", None, cx)
+            .expect("project")
+    });
+    dispatch(&app, cx, GoDeveloper);
+    click(&app, cx, leak(format!("developer-project-{project}")));
+    click(&app, cx, "developer-private-notes");
+    assert!(dialog_open(&app, cx));
+    click(&app, cx, "private-notes-add");
+    assert!(element_present(&app, cx, "edit-save"));
+    let body = "Put the service file here.\nPassword: dummy-private-note\n";
+    type_text(&app, cx, body);
+    click(&app, cx, "edit-save");
+    let ids = lib.update(cx, |lib, _| {
+        lib.vault_list(
+            VaultFilter::PrivateNotes(Some(project)),
+            None,
+            "",
+            VaultSort::Name,
+        )
+    });
+    assert_eq!(ids.len(), 1);
+    cx.read(|cx| {
+        let lib = lib.read(cx);
+        let item = lib.vault_item(ids[0]).expect("encrypted vault item opened");
+        assert_eq!(item.fields().notes, body);
+        assert_eq!(item.fields().private_note_project, Some(project));
+        assert!(
+            !lib.notes(false)
+                .expect("ordinary notes")
+                .iter()
+                .any(|note| note.title == "Private note")
+        );
+    });
+    press(&app, cx, "escape");
+    assert!(!dialog_open(&app, cx));
+    dispatch(&app, cx, GoNotes);
+    dispatch(&app, cx, OpenPrivateNotes);
+    assert!(dialog_open(&app, cx));
+    dispatch(&app, cx, LockVault);
+    assert!(element_present(&app, cx, "vault-unlock"));
+    assert!(cx.read(|cx| lib.read(cx).vault_item(ids[0]).is_none()));
+    press(&app, cx, "escape");
+    assert!(!dialog_open(&app, cx));
+    dispatch(&app, cx, NewPrivateNote);
+    assert!(element_present(&app, cx, "vault-unlock"));
+    type_text(&app, cx, "plum-orbit-candle-9-meadow");
+    click(&app, cx, "vault-unlock-button");
+    assert_eq!(
+        cx.read(|cx| lib.read(cx).vault_state()),
+        LockState::Unlocked
+    );
+    assert!(element_present(&app, cx, "edit-save"));
+    assert_eq!(route(&app, cx), Route::Notes);
+}

@@ -313,7 +313,14 @@ impl OtteroMobile {
     ) -> Result<Vec<VaultEntrySummary>, MobileError> {
         let store = self.lock()?;
         let key = self.lock_vault()?;
-        vault::list_items(&store, &key, query)
+        vault::list_items(&store, &key, query, false)
+    }
+
+    /// Plain secure notes, including Developer private notes from desktop.
+    pub fn vault_list_private_notes(&self) -> Result<Vec<VaultEntrySummary>, MobileError> {
+        let store = self.lock()?;
+        let key = self.lock_vault()?;
+        vault::list_items(&store, &key, None, true)
     }
 
     pub fn vault_get_item(&self, id: String) -> Result<VaultEntryDetail, MobileError> {
@@ -391,10 +398,11 @@ impl OtteroMobile {
         id: Option<String>,
         title: String,
         notes: String,
+        expected_updated_at: Option<i64>,
     ) -> Result<VaultEntryDetail, MobileError> {
         let mut store = self.lock()?;
         let key = self.lock_vault()?;
-        vault::save_secure_note(&mut store, &key, id, title, notes)
+        vault::save_secure_note(&mut store, &key, id, title, notes, expected_updated_at)
     }
 
     pub fn vault_toggle_favorite(&self, id: String) -> Result<bool, MobileError> {
@@ -763,6 +771,121 @@ mod tests {
         assert!(app.vault_list_items(None).expect("list").is_empty());
         app.vault_restore_item(saved.id).expect("restore");
         assert_eq!(app.vault_list_items(None).expect("list").len(), 1);
+    }
+
+    #[test]
+    fn private_note_stays_in_the_encrypted_vault_and_keeps_its_project_on_edit() {
+        use ottero_core::vault::{ItemFields, ItemKind, VaultItem, template::Template};
+        use ottero_crypto::{SecretKey, seal};
+
+        let app = OtteroMobile::open_in_memory().expect("open");
+        let title = "Private fixture title";
+        let body = "Setup instructions\nAPI_KEY=fixture-only-secret\n";
+        let project =
+            ottero_core::Project::new("Private project fixture", ottero_core::clock::now())
+                .expect("project")
+                .id();
+        // Simulate a synced desktop item alongside another note-kind template.
+        let original = {
+            let mut store = app.lock().expect("store");
+            let mut state = app.lock_vault().expect("vault");
+            let key = SecretKey::generate().expect("key");
+            let item = VaultItem::new(
+                &ItemFields {
+                    kind: ItemKind::Note,
+                    title: title.into(),
+                    notes: body.into(),
+                    private_note_project: Some(project),
+                    ..ItemFields::default()
+                },
+                ottero_core::clock::now(),
+            )
+            .expect("item");
+            let excluded = VaultItem::new(
+                &ItemFields {
+                    title: "Other template".into(),
+                    ..Template::ApiKey.fields()
+                },
+                ottero_core::clock::now(),
+            )
+            .expect("template");
+            for row in [&item, &excluded] {
+                store
+                    .save_vault_items(&[ottero_storage::SealedItem {
+                        id: row.id(),
+                        blob: seal(
+                            &key,
+                            &row.to_json().expect("serialize"),
+                            row.id().to_string().as_bytes(),
+                        )
+                        .expect("encrypt"),
+                        updated_at: row.updated_at().as_millisecond(),
+                    }])
+                    .expect("persist");
+            }
+            state.key = Some(key);
+            item.id()
+        };
+
+        let list = app.vault_list_private_notes().expect("private notes");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].title, title);
+        let reopened = app.vault_get_item(original.to_string()).expect("open");
+        assert_eq!(reopened.notes, body);
+        {
+            let store = app.lock().expect("store");
+            store
+                .save_sync_state(&ottero_storage::SyncState {
+                    account_id: "fixture-account".into(),
+                    device_id: "fixture-device".into(),
+                    ..Default::default()
+                })
+                .expect("signed-in device");
+        }
+
+        let edited_body = format!("{body}\nSecond device update");
+        app.vault_save_secure_note(
+            Some(original.to_string()),
+            title.into(),
+            edited_body.clone(),
+            Some(reopened.updated_at_millis),
+        )
+        .expect("edit");
+        assert!(matches!(
+            app.vault_save_secure_note(
+                Some(original.to_string()),
+                title.into(),
+                "Stale draft".into(),
+                Some(reopened.updated_at_millis - 1),
+            ),
+            Err(MobileError::StalePrivateNote),
+        ));
+        {
+            let store = app.lock().expect("store");
+            assert_eq!(store.pending_sync_count().expect("outbox"), 0);
+            let state = app.lock_vault().expect("vault");
+            let row = store.vault_item(original).expect("get").expect("row");
+            for secret in [title, body, &edited_body] {
+                assert!(
+                    !row.blob
+                        .windows(secret.len())
+                        .any(|bytes| bytes == secret.as_bytes())
+                );
+            }
+            let plaintext = ottero_crypto::open(
+                state.key.as_ref().expect("key"),
+                &row.blob,
+                original.to_string().as_bytes(),
+            )
+            .expect("decrypt");
+            let item = VaultItem::from_json(&plaintext, original).expect("decode");
+            assert_eq!(item.fields().private_note_project, Some(project));
+            assert_eq!(item.fields().notes, edited_body);
+        }
+        assert!(app.list_notes(None).expect("ordinary notes").is_empty());
+        app.vault_lock().expect("lock");
+        assert!(app.vault_list_private_notes().is_err());
+        assert!(app.vault_get_item(original.to_string()).is_err());
     }
 
     #[test]

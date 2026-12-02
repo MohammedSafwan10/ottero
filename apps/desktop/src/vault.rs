@@ -69,6 +69,8 @@ pub enum VaultFilter {
     All,
     Favorites,
     Kind(ItemKind),
+    /// Plain secure notes, optionally scoped to a Developer project.
+    PrivateNotes(Option<ottero_core::ProjectId>),
     /// Items with a one-time code (the authenticator view).
     Codes,
     /// Items flagged by password health.
@@ -864,6 +866,10 @@ impl VaultSession {
                 VaultFilter::All => true,
                 VaultFilter::Favorites => i.is_favorite(),
                 VaultFilter::Kind(k) => i.kind() == k,
+                VaultFilter::PrivateNotes(project) => {
+                    i.fields().is_private_note()
+                        && project.is_none_or(|id| i.fields().private_note_project == Some(id))
+                }
                 VaultFilter::Codes => i.otp_setup().is_some(),
                 VaultFilter::Health => in_report(i.id(), true, true, true),
             })
@@ -934,6 +940,10 @@ impl VaultSession {
                 VaultFilter::All | VaultFilter::Health => true,
                 VaultFilter::Favorites => i.is_favorite(),
                 VaultFilter::Kind(k) => i.kind() == k,
+                VaultFilter::PrivateNotes(project) => {
+                    i.fields().is_private_note()
+                        && project.is_none_or(|id| i.fields().private_note_project == Some(id))
+                }
                 VaultFilter::Codes => i.otp_setup().is_some(),
             })
             .count()

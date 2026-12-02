@@ -15,12 +15,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Instant;
 
-use ottero_core::{Event, Habit, Note, Priority, Schedule, Task, TaskStatus, clock};
-use ottero_crypto::SecretKey;
-use ottero_storage::{Store, TaskFilter};
+use ottero_core::vault::{ItemFields, ItemKind, VaultItem};
+use ottero_core::{Event, Habit, Note, Priority, ProjectId, Schedule, Task, TaskStatus, clock};
+use ottero_crypto::vault_link::{unwrap_vault_key, wrap_vault_key};
+use ottero_crypto::{SecretKey, Zeroizing, open, seal};
+use ottero_storage::{AccountWrap, SealedItem, Store, TaskFilter, VaultMeta};
 use ottero_sync_client::{
-    SyncClient, apply_decrypted_page, derive_sync_account_id, enqueue_event_change,
-    enqueue_habit_change, enqueue_note_change, enqueue_note_tombstone, enqueue_task_change,
+    SyncClient, SyncVaultMetaPayload, VAULT_META_SYNC_ID, apply_decrypted_page,
+    derive_sync_account_id, enqueue_event_change, enqueue_habit_change, enqueue_local_change,
+    enqueue_note_change, enqueue_note_tombstone, enqueue_task_change, enqueue_vault_item_change,
     sync_once_with_apply,
 };
 use ottero_sync_protocol::{
@@ -471,4 +474,160 @@ fn desktop_and_android_converge_across_notes_tasks_events_habits() {
             .title(),
         "Live WS task"
     );
+}
+
+#[test]
+fn private_note_syncs_as_ciphertext_and_retains_its_project() {
+    const EMAIL: &str = "private-notes-test@example.com";
+    const TITLE: &str = "Private note title fixture";
+    const BODY: &str = "Setup instructions\npassword: synthetic-fixture\n\n    keep indentation\n";
+    const EDITED: &str = "Changed on Android\npassword: edited-fixture\n";
+    let (base_url, server_state) = spawn_mock_sync_server();
+    let client = SyncClient::new(&base_url).expect("client");
+    let account_id = derive_sync_account_id(EMAIL);
+    let account_key = SecretKey::generate().expect("account key");
+    let vault_key = SecretKey::generate().expect("vault key");
+    let now = clock::now();
+    let project = ProjectId::new();
+    let desktop_device = "private-note-desktop";
+    let android_device = "private-note-android";
+    let mut desktop = Store::open_in_memory().expect("desktop db");
+    let mut android = Store::open_in_memory().expect("android db");
+
+    let meta = VaultMeta {
+        version: 1,
+        master: None,
+        created_at: now.as_millisecond(),
+        updated_at: now.as_millisecond(),
+        recovery_salt: None,
+        recovery_wrapped: None,
+        account: Some(AccountWrap {
+            email: EMAIL.into(),
+            wrapped_key: wrap_vault_key(&account_key, &vault_key).expect("wrap vault key"),
+        }),
+    };
+    desktop
+        .save_vault_meta(&meta)
+        .expect("desktop vault header");
+    enqueue_local_change(
+        &desktop,
+        desktop_device,
+        Collection::Vault,
+        VAULT_META_SYNC_ID,
+        &[],
+        false,
+        &SyncVaultMetaPayload::from_meta(&meta).expect("linked vault"),
+        now,
+    )
+    .expect("enqueue vault header");
+
+    let fields = Zeroizing::new(ItemFields {
+        title: TITLE.into(),
+        notes: BODY.into(),
+        private_note_project: Some(project),
+        ..ItemFields::new(ItemKind::Note)
+    });
+    let note = VaultItem::new(&fields, now).expect("private note");
+    let id = note.id();
+    let aad = id.to_string();
+    // Check a fragment of each body as well as metadata. Whole-body checks
+    // would miss plaintext in JSON, where newlines are escaped.
+    let private_values = [
+        TITLE,
+        "synthetic-fixture",
+        "edited-fixture",
+        &project.to_string(),
+    ];
+    let assert_opaque = |bytes: &[u8]| {
+        for value in private_values {
+            assert!(
+                !bytes
+                    .windows(value.len())
+                    .any(|chunk| chunk == value.as_bytes())
+            );
+        }
+    };
+    let save = |store: &mut Store, device, item: &VaultItem, key, at| {
+        let json = item.to_json().expect("vault item JSON");
+        let sealed = SealedItem {
+            id,
+            blob: seal(key, &json, aad.as_bytes()).expect("seal private note"),
+            updated_at: item.updated_at().as_millisecond(),
+        };
+        assert_opaque(&sealed.blob);
+        store
+            .save_vault_items(std::slice::from_ref(&sealed))
+            .expect("save sealed note");
+        enqueue_vault_item_change(store, device, &sealed, at).expect("enqueue sealed note");
+        for pending in store.pending_sync_changes(10).expect("outbox") {
+            assert_opaque(pending.fields_json.as_bytes());
+            assert_eq!(pending.collection, Collection::Vault);
+        }
+    };
+    let sync = |store: &mut Store, device| {
+        sync_once_with_apply(
+            store,
+            &client,
+            "test-bearer-token",
+            &account_id,
+            device,
+            &account_key,
+            clock::now(),
+            |store, page| {
+                apply_decrypted_page(store, page)?;
+                Ok(())
+            },
+        )
+        .expect("sync private note")
+    };
+    let read = |store: &Store, key| {
+        assert!(store.list_notes(false).expect("regular notes").is_empty());
+        assert!(
+            store
+                .search_notes("fixture", 10)
+                .expect("note search")
+                .is_empty()
+        );
+        let sealed = store
+            .vault_item(id)
+            .expect("read vault")
+            .expect("sealed note");
+        assert_opaque(&sealed.blob);
+        let json = open(key, &sealed.blob, aad.as_bytes()).expect("decrypt on device");
+        let note = VaultItem::from_json(&json, id).expect("decode private note");
+        assert_eq!(note.fields().private_note_project, Some(project));
+        assert_eq!(note.title(), TITLE);
+        note
+    };
+
+    save(&mut desktop, desktop_device, &note, &vault_key, now);
+    assert_eq!(sync(&mut desktop, desktop_device).pushed, 2);
+    assert_eq!(sync(&mut android, android_device).pulled, 2);
+    let android_meta = android
+        .vault_meta()
+        .expect("vault header")
+        .expect("linked vault");
+    let android_wrap = android_meta.account.expect("account wrap");
+    let android_key =
+        unwrap_vault_key(&account_key, &android_wrap.wrapped_key).expect("open synced vault key");
+    let mut received = read(&android, &android_key);
+    assert_eq!(received.fields().notes, BODY);
+
+    let mut edited = Zeroizing::new(received.fields().clone());
+    edited.notes = EDITED.into();
+    let now = clock::now();
+    received.update(&edited, now).expect("edit private note");
+    save(&mut android, android_device, &received, &android_key, now);
+    assert_eq!(sync(&mut android, android_device).pushed, 1);
+    sync(&mut desktop, desktop_device);
+    assert_eq!(read(&desktop, &vault_key).fields().notes, EDITED);
+
+    let state = server_state.lock().expect("server store");
+    assert_eq!(state.changes.len(), 3);
+    for change in &state.changes {
+        assert_eq!(change.collection, Collection::Vault);
+        assert_opaque(&serde_json::to_vec(change).expect("server envelope"));
+        let ciphertext = ottero_sync_protocol::decode_blob(&change.blob_b64).expect("wire blob");
+        assert_opaque(&ciphertext);
+    }
 }

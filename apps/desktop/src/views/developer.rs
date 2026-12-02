@@ -140,6 +140,7 @@ impl DeveloperView {
                         this.selected_secret = Some(*id)
                     }
                     PaneEvent::Removed => this.selected_secret = None,
+                    PaneEvent::PrivateEditFinished => {}
                 }
                 this.reload(window, cx);
             }),
@@ -592,6 +593,19 @@ impl DeveloperView {
                                 .icon(Lucide::NotebookPen)
                                 .label("Setup note")
                                 .on_click(cx.listener(|s, _, _, cx| s.setup_note(cx))),
+                        )
+                        .child(
+                            Button::new("developer-private-notes")
+                                .ghost()
+                                .small()
+                                .icon(Lucide::LockKeyhole)
+                                .label("Private notes")
+                                .on_click(|_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(crate::actions::OpenProjectPrivateNotes),
+                                        cx,
+                                    );
+                                }),
                         )
                         .child(
                             Button::new("developer-tasks")

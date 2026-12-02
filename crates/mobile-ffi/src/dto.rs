@@ -143,6 +143,7 @@ pub struct VaultEntrySummary {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct VaultEntryDetail {
     pub id: String,
+    pub updated_at_millis: i64,
     pub kind: String,
     pub title: String,
     pub username: String,

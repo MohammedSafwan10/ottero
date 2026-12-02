@@ -969,6 +969,33 @@ impl NotesView {
                         .tooltip_with_action("New note", &crate::actions::NewNote, None)
                         .on_click(cx.listener(|this, _, window, cx| this.new_note(window, cx))),
                 )
+                .child(
+                    Button::new("notes-private")
+                        .ghost()
+                        .small()
+                        .icon(Lucide::LockKeyhole)
+                        .tooltip("Private notes")
+                        .dropdown_menu(|menu, _, _| {
+                            menu.item(PopupMenuItem::new("New private note").on_click(
+                                |_, window, cx| {
+                                    window.dispatch_action(
+                                        Box::new(crate::actions::NewPrivateNote),
+                                        cx,
+                                    );
+                                },
+                            ))
+                            .item(
+                                PopupMenuItem::new("Open private notes").on_click(
+                                    |_, window, cx| {
+                                        window.dispatch_action(
+                                            Box::new(crate::actions::OpenPrivateNotes),
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
+                        }),
+                )
                 .child(self.list_menu_button(cx))
         };
 

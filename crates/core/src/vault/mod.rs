@@ -159,6 +159,10 @@ pub struct ItemFields {
     /// Dedicated environment sets are not subject to the generic custom-field cap.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub environment: Option<environment::EnvironmentSecrets>,
+    /// Developer project association, stored inside the encrypted vault item.
+    #[zeroize(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub private_note_project: Option<crate::ProjectId>,
     /// Which template made it (for its icon and suggested fields).
     #[zeroize(skip)]
     pub template: Option<template::Template>,
@@ -179,6 +183,14 @@ impl ItemFields {
             kind,
             ..Self::default()
         }
+    }
+
+    /// A plain secure note can be opened from Notes as well as Passwords.
+    #[must_use]
+    pub fn is_private_note(&self) -> bool {
+        self.kind == ItemKind::Note
+            && self.environment.is_none()
+            && matches!(self.template, None | Some(template::Template::Note))
     }
 
     /// Trims and checks every field. URLs and tags drop blanks and duplicates.

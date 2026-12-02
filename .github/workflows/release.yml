@@ -165,8 +165,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with: {key: release-android}
       - name: Validate version and install Android Rust targets
+        env:
+          REQUESTED: ${{ inputs.version || github.ref_name }}
         run: |
           VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['workspace']['package']['version'])")
+          test "${REQUESTED#v}" = "$VERSION" || { echo "::error::Android source/version mismatch"; exit 1; }
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
           rustup target add aarch64-linux-android x86_64-linux-android
           cargo install cargo-ndk --locked --version 4.1.2 || true
@@ -178,17 +181,29 @@ jobs:
           OTTERO_KEY_ALIAS: ${{ secrets.OTTERO_KEY_ALIAS }}
           OTTERO_KEY_PASSWORD: ${{ secrets.OTTERO_KEY_PASSWORD }}
         run: |
+          for name in OTTERO_KEYSTORE_BASE64 OTTERO_KEYSTORE_PASSWORD OTTERO_KEY_ALIAS OTTERO_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing required Android release signing secret: $name"
+              exit 1
+            fi
+          done
           ./scripts/build-android-rust.sh --release
-          if [ -n "$OTTERO_KEYSTORE_BASE64" ]; then
-            KEYSTORE_FILE="${RUNNER_TEMP}/ottero-upload.jks"
-            trap 'rm -f "$KEYSTORE_FILE"' EXIT
-            printf '%s' "$OTTERO_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
-            chmod 600 "$KEYSTORE_FILE"
-            export OTTERO_KEYSTORE_PATH="$KEYSTORE_FILE"
-          fi
+          KEYSTORE_DIR=$(mktemp -d "${RUNNER_TEMP}/ottero-upload.XXXXXX")
+          KEYSTORE_FILE="$KEYSTORE_DIR/ottero-upload.jks"
+          trap 'rm -f "$KEYSTORE_FILE" && rmdir "$KEYSTORE_DIR"' EXIT
+          umask 077
+          printf '%s' "$OTTERO_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+          export OTTERO_KEYSTORE_PATH="$KEYSTORE_FILE"
           (cd apps/android && ./gradlew assembleDirectRelease)
           mkdir -p dist
           cp apps/android/app/build/outputs/apk/direct/release/app-direct-release.apk "dist/Ottero-${VERSION}-android.apk"
+      - name: Verify Android release signature and manifest
+        run: |
+          BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          if [ ! -x "$BUILD_TOOLS/apksigner" ] || [ ! -x "$BUILD_TOOLS/aapt" ]; then
+            sdkmanager "build-tools;36.0.0"
+          fi
+          python3 scripts/verify-android-release.py "dist/Ottero-${VERSION}-android.apk" "$BUILD_TOOLS"
       - uses: actions/upload-artifact@v4
         with:
           name: native-Android

@@ -1,5 +1,22 @@
 [
   {
+    "version": "0.4.5",
+    "date": "2026-12-02",
+    "title": "Private Notes",
+    "summary": "Save a whole block of sensitive text from Notes in an encrypted private note on desktop and Android.",
+    "sections": [
+      {
+        "title": "Added",
+        "emoji": "🔒",
+        "items": [
+          "Create and open private notes directly from Notes on desktop and Android.",
+          "Keep private setup notes with Developer projects on desktop.",
+          "Private notes are encrypted on disk and sync end to end when you use a vault linked to Ottero Cloud."
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.4.4",
     "date": "2026-11-27",
     "title": "Signed Android In-App Updates & Sync Hardening",

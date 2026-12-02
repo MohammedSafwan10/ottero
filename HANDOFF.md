@@ -2,247 +2,28 @@
 
 Overwrite **Current state** and **Next steps** every session. Append to the log.
 
-## Current state (2026-11-26)
+## Current state (2026-12-02)
 
-- App: **Ottero by Nexdark Labs** (formerly Calmfold, formerly Keepstone).
-  Branch `main`, repo `MohammedSafwan10/ottero`. Version **0.4.2** (tagged `v0.4.2`).
-  `scripts/check.sh` passes across all workspace crates (including `ottero-sync-client`,
-  `ottero-mobile-ffi`, and the 2-device E2EE sync integration test `two_device_sync.rs`).
-  - **Shared E2EE Sync Crate (`crates/sync-client`):**
-    - Extracted Desktop's sync client, engine, and canonical mutation helpers
-      (`derive_sync_account_id`, `enqueue_note_change`, `enqueue_note_tombstone`,
-      `enqueue_task_change`, `enqueue_event_change`, `enqueue_habit_change`,
-      `enqueue_vault_item_change`, `apply_decrypted_page`, `sync_once_with_apply`)
-      into shared workspace crate `ottero-sync-client` used identically by both
-      Desktop and Android.
-    - Fixed Desktop `empty_note_trash`, `empty_task_trash`, `empty_event_trash`,
-      `add_subtask`, `delete_subtask`, `open_daily_note`, and `import_notes` to
-      emit sync changes/tombstones across all devices (`v0.4.2`).
-    - **Low-Latency Live Sync & Quiet Unlock UX (next release):**
-      - Persistent keep-alive `SyncClient::shared` pool (eliminates per-sync TLS handshakes).
-      - Local collection-key cache fast-path (skips redundant `GET /v1/sync/keys` when all 8 collection keys are cached).
-      - Immediate (`0 ms`) push for discrete mutations (tasks, habits, events, vault, trash) while keeping `350 ms` debounce for continuous note typing.
-      - Backward-compatible inline encrypted WebSocket push (`WsServerMessage::SeqAdvanced { latest_seq, changes }`, `apply_inline_remote_changes` on Desktop and `apply_ws_frame` on Android) for single-hop sub-200 ms live delivery with automatic HTTP `/pull` fallback on sequence gaps.
-      - Quiet Desktop sidebar footer action (`Unlock sync` / `Sync issue`) shown only when Cloud is signed in and locked or errored.
-    - **Android Verified In-App Updates (`direct` vs `play` flavors):**
-      - `scripts/release-metadata.py` includes signed `android-apk` (`url`, `sha256`, `size`) in `stable.json` + `stable.json.minisig`.
-      - `crates/mobile-ffi/src/update.rs` verifies `stable.json` against `ottero_core::update::RELEASE_KEY`.
-      - `apps/android/app/build.gradle.kts` defines `direct` (`SELF_UPDATE_ENABLED=true`, `REQUEST_INSTALL_PACKAGES` + `FileProvider` in `src/direct/`) and `play` (`SELF_UPDATE_ENABLED=false`, Play-compliant) flavors, with `AppUpdater.kt` streaming SHA-256 verification and Settings → About **Check now** UI.
-  - **Native Android App (`crates/mobile-ffi` + `apps/android`, Phases 0–6 + Parity Waves 1–4):**
-    - Full UniFFI bridge (`crates/mobile-ffi`: `notes`, `tasks`, `calendar`,
-      `habits`, `focus`, `today`, `vault`, `sync`) sharing `ottero-core`,
-      `ottero-storage`, `ottero-crypto`, and `ottero-sync-client`.
-    - Cross-compilation script (`scripts/build-android-rust.sh`) building `arm64-v8a`
-      + `x86_64` `libottero_mobile_ffi.so` via `cargo-ndk` (NDK 28, 16 KB page-size
-      ready) and generating Kotlin UniFFI bindings from the unstripped host cdylib.
-    - Jetpack Compose app (`apps/android`, AGP 9 / Gradle 9.1.0 / `compileSdk = 36`):
-      - **Navigation & UX:** Quiet Alabaster & Smoked Obsidian themes, Quiet Loop
-        adaptive icon + Android 12+ splash screens, onboarding, hybrid 4-tab bottom
-        bar (`Today`, `Notes`, `Tasks`, `Habits`) + drawer/rail (`Calendar`, `Focus`,
-        `Passwords`, `Trash`), `QuickCaptureSheet`, `OtteroPullToRefresh`, and
-        scalable **Settings Hub + Sub-Pages + Tablet Split-Pane**.
-      - **Realtime E2EE Sync:** Account sign-in + 2FA TOTP/backup codes, hardware
-        `AndroidKeyStore` session persistence, 500 ms debounced auto-sync,
-        foreground OkHttp WebSocket listener (`/v1/sync/ws`, `HTTP 101` verified),
-        network-recovery reconnect, offline account-linked vault re-unlock, and
-        live in-place refresh in `NoteEditorScreen`.
-      - **Modules:** Notes (Markdown toolbar, `#tag` filters, live refresh), Tasks
-        (swipe-to-complete/trash with fixed Undo, `TaskDetailSheet`, Projects,
-        Subtasks, recurrence), Calendar (Week/Month toggle, `EventDetailSheet`,
-        `ottero_core::holidays`, 12h/24h & week-start prefs), Habits (7-day history
-        dots, streaks, `HabitDetailSheet` edit/archive/delete), Focus (wall-clock
-        timer persisted & synced via `Collection::Focus` + today log), Passwords
-        (Logins/Cards/Secure Notes, Favorites, TOTP, generator, `FLAG_SECURE`,
-        `BiometricPrompt`, configurable clipboard auto-clear), and Unified Trash
-        (Notes/Tasks/Events + Empty Trash).
-      - **Android Native & Release CI:** `ACTION_SEND` Share Sheet ("Save to Ottero"),
-        `OtteroAutofillService` (`BIND_AUTOFILL_SERVICE`), hardened R8/ProGuard
-        `app-release.apk` (18 MB, verified live on Android 16 hardware), and
-        automated `android` job in `.github/workflows/release.yml`.
-  - **Live Cross-Device Note Sync (`0.4.1`):** Open notes live-refresh in place
-    when remote sync updates arrive (`refresh_open_note` with `reloading` guard),
-    and `AUTO_SYNC_DEBOUNCE` tightened from `1.5 s` to `500 ms`.
-  - **Complete Quiet Alabaster & Smoked Obsidian Redesign (`0.4.0`):** Elevated
-    surfaces across Focus, Calendar, Notes, Passwords, and Developer; responsive
-    wrapping headers; refreshed README/docs/Today screenshot; automated
-    `publish` job in `.github/workflows/release.yml` for `ottero-releases` (renamed from `calmfold-releases`).
-  - **Responsive Settings & Calmer Notifications (`0.3.1`):** Stacked wide Settings
-    rows (`Updates`, `Interface`/`Code` fonts, `Line spacing`, `Content width`,
-    `Lock after`, `Unlock with`) and wrapped Account action rows so buttons like
-    `Restart to update` never clip on narrower windows; capped visible toasts to 3
-    at `340 px` width and deduplicated update, clipboard, error, undo, and info toasts.
-  *(Note: keep `HANDOFF.md` strictly about the open-source desktop app; cloud
-  backend, hosting, and pricing/monetization notes belong in the private
-  `ottero-cloud` repo — see `AGENTS.md` rule 13.)*
-- **Desktop E2EE Sync client (implemented + audited):**
-  - Shared IO-free protocol crate `crates/sync-protocol` (`Hlc`/`HlcClock`,
-    8 collections, separator-safe `item_aad` authenticating `hlc` & `deleted`,
-    wire DTOs, 1 MiB blob / 200-item / 8 MiB batch limits, WS notices).
-  - Crypto + storage: `crates/crypto/src/sync.rs` (HKDF-SHA256 per-collection
-    key wrapping + AEAD sealing), migration `0013_sync.sql`, `crates/storage/src/sync.rs`
-    (`sync_state`, `sync_collection_keys`, `sync_outbox`, strict per-field LWW
-    `sync_field_clocks`), O(1) `Store::vault_item(id)`.
-  - Desktop sync engine (`apps/desktop/src/sync/`): `SyncClient`, `sync_once_with_apply`
-    (adopts server-authoritative keys on `PUT /v1/sync/keys` race, byte-budgeted
-    push batching, FK-ordered `apply_decrypted_page` before persisting `last_pull_seq`,
-    `Zeroizing<String>` payloads, `apply_task` tombstone resurrection guard &
-    `recurrence` sync, multi-device `vault-meta` sync + automatic unlock/reload
-    on fresh devices), automatic sync (sign-in/unlock trigger, 1.5 s debounced
-    local writes, 60 s background fallback timer, foreground focus sync, and
-    TLS WebSocket live push listener `/v1/sync/ws`), plus non-blocking `SyncNow`
-    & hosted billing portal actions in Settings → Account.
-  - Cloud Passwords UX (migration `0014_vault_account_optional_recovery.sql`):
-    Cloud-linked vaults no longer force a redundant second recovery key screen
-    (Account Emergency Kit covers recovery); v2 backups/archives work with or
-    without a local recovery key.
-  - Codebase modularization: split `apps/desktop/src/library.rs` into
-    `apps/desktop/src/library/` (9 domain files), `apps/desktop/tests/ui.rs`
-    into `apps/desktop/tests/ui/` (8 test modules), and
-    `apps/desktop/src/views/account.rs` into `apps/desktop/src/views/account/`
-    (5 files).
-  - Desktop security hardening: `0o600` atomic writes for Emergency Kit & vault
-    archives, `VaultSession` stuck-unlocking recovery, `end_account_session`
-    sync cleanup, `PasswordsView.recovery` cleared on lock, `envelope::seal`
-    zeroizing buffer.
-- **Passwords under the Ottero account (ADR 0014, done):**
-  signed in, Passwords opens with the account. An existing vault asks for
-  its master password once ("Use your Ottero account", or Settings →
-  Privacy & data → Unlock with → Use Ottero account…, or the palette); the
-  vault key is re-wrapped under `HKDF(account_key)` in one transaction and the
-  master password is retired (recovery key required, made in the same write
-  if missing). New vaults while signed in need no master password. One
-  account unlock opens both; locking either locks both; sign-out locks
-  Passwords and keeps the link; another account can't open it (clear screen,
-  recovery key offered); recovery moves it to the open account or back to a
-  master password. Backups of linked vaults are archive v2. Migration 0012
-  rebuilds `vault_meta` with CHECKs so no vault can lose its last opener.
-  Self-review: `docs/reviews/VAULT-LINK-SELF-REVIEW.md`.
-- **Ottero Cloud accounts in the app (plan 06 step 3, done, not pushed):**
-  Settings → Account is the first page: intro, Create account (strength
-  meter, confirm), 6-digit code (paste-friendly, resend after 30 s, change
-  email), Emergency Kit (Secret Key + recovery code, copy, printable HTML kit,
-  required checkbox before keys upload), Sign in (asks for the Secret Key when
-  this device has none), signed-in page (avatar, plan/Owner, sync "Coming
-  next", Secret Key behind the password, kit, devices with sign-out). Actions
-  + palette: Open account settings, Create account, Sign in, Sign out…, Copy
-  Secret Key, Save Emergency Kit…. Crypto in `ottero_crypto::account`
-  (ADR 0011, vectors cross-checked with Node/noble). Local state in
-  `account.json` (0600); account key only in memory (Unlock after restart).
-  Verified end to end against the local API (`ottero-cloud/api/dev.sh`) with
-  two data folders: sign-up on A, Secret Key sign-in on B, both devices
-  listed. See `docs/security.md` → Ottero Cloud account.
-- **Two-step verification (TOTP) in the app (done, not pushed):** sign-in
-  asks for the authenticator code (or a backup code) after the password;
-  Settings → Account → Security → Two-step verification shows On/Off with
-  Turn on… (password → QR code + setup key → code → 10 backup codes behind a
-  required checkbox), New backup codes… and Turn off… (confirm, password).
-  Palette: Turn on/off two-step verification…, New backup codes…. The
-  replacement session token is saved; late answers are dropped and their
-  sessions signed out. QR via `qrcode` (ADR 0013). `scripts/check.sh` passes
-  (unit 156 core + 79 desktop lib, 92 UI). Verified live against the API.
-- Rename to Ottero is done in code, packaging and docs (ADR 0009): crates
-  `ottero-*`, binary `ottero`, `Ottero.app` (exe `Ottero`, helper
-  `OtteroUpdater.app`), `Ottero.exe`, env vars `OTTERO_*` (`CALMFOLD_DATA_DIR`
-  still read as a fallback), themes "Ottero Light/Dark", new Quiet Loop icon.
-  First launch moves the Calmfold (or Keepstone) data folder to
-  `com.Nexdark.Ottero` / `Nexdark\Ottero\data` and renames the database to
-  `ottero.sqlite3`. Kept for compatibility: bundle ID `com.nexdark.calmfold`,
-  Velopack packId `Calmfold`, vault AADs/archive format, `calmfold-releases`
-  feed URLs, signing keys. Vault backups now `.otvault`; `.cfvault`/`.ksvault` open.
-- Done: notes editor, tasks, Today, calendar (exceptions, ends, ICS import,
-  deleted events, holidays for ~245 countries + states, birthdays), habits,
-  focus/pomodoro timer (task-linked, header pill when active), password vault
-  (recovery, backups), app icon, release workflow (`release.yml`, unsigned
-  Windows + macOS zips on `v*` tags).
-- Developer workspace: optional sidebar destination with searchable projects,
-  links/folder references, real setup Notes and project Tasks, archive/restore,
-  and encrypted environment sets shared with Passwords. Migration 0011 and
-  item-data v2 for environments only; crypto envelope/KDF unchanged. See
-  `docs/plans/11-developer.md` and `docs/security.md` for limits and export policy.
-- Developer/environment audit follow-up and Workspace customization are fixed
-  and verified; the latest quality gate passes 345 tests (75 UI tests).
-  Settings → Workspace controls sidebar order/visibility with direct arrows,
-  switches and reset/Undo. Hidden features live in inline More; keyboard and
-  command access remain available. General selects the startup page.
-- Website moved to the private repo `MohammedSafwan10/calmfold-site`
-  (with the brand explorations formerly in `output/`). The app's changelog
-  is `apps/desktop/changelog.json` (embedded in What's new, used by
-  `release-metadata.py`); the site reads it from this public repo.
-- Production updates: native Sparkle/Velopack replace the legacy installer.
-  Final GPL candidate run **43918679795**, source **7d9b04f**, passes every job:
-  Mac 346 tests, Windows 345, real installed upgrades/relaunch and tamper
-  rejection, native packaging and production-key signature verification.
-  Full local gate passes; changed Settings/What's new UI was reviewed in both
-  themes. See `docs/plans/13-production-updates.md` and ADR 0008 for limits.
-- Public project guidance: refreshed README with real sample-data screenshot,
-  GPL-3.0-only LICENSE/NOTICE, package dependency notices, CONTRIBUTING,
-  SECURITY, CODE_OF_CONDUCT and concise PR template. Private vulnerability
-  reporting enabled. Shared `.kiro/skills` remains tracked; local state ignored.
+- Ottero is a Rust/GPUI desktop app for macOS and Windows, with a native Android
+  app that shares Rust domain, storage, encryption, and sync code.
+- Version 0.4.5 adds **Private notes** directly from Notes on desktop and Android
+  and from a project's Overview on desktop. Paste text into one body and save it
+  explicitly. Encrypted project associations survive edits on both clients.
+- Private notes use the existing vault and its account-linked end-to-end
+  encrypted sync. They stay out of the regular Notes list, search index, and
+  sync collection. Master-password-only vaults stay local.
+- Android release packaging checks the signing certificate, package name, and
+  version against the existing direct-update channel. The release workflow
+  builds the native packages and publishes them with verified update metadata.
+- The workspace quality gate passes. The two-device test covers create, edit,
+  ciphertext storage and transfer, and preservation of the project association.
 
-## Next steps (in order)
+## Next steps
 
-**Passwords under the account (2026-11-18):** push the commits; owner review
-of the new Passwords screens by clicking through once (real-window input was
-impossible here: the display was off, see Log). Open items from the
-self-review: account-key rotation (plan 06 step 8) must re-wrap the vault.
-*(Idle and sleep auto-lock for an open account key without a vault was fixed
-and tested on 2026-11-24.)*
-
-**Next steps (desktop app):**
-
-1. Automatic background sync scheduler + WebSocket live push listener in
-   `apps/desktop/src/sync/`.
-2. Multi-device account-wrapped `vault_key` sync record (`vault_meta`) so
-   synced Passwords decrypt cleanly on a second device.
-3. Release builds: store session token + Secret Key in the OS keychain once
-   Developer ID signing exists (`docs/security.md`); add recovery-code
-   password reset and QR device approval.
-
-**Ottero rename follow-ups (before releasing 0.1.3):**
-
-1. Push and let `update-probes.yml` run on Windows: it now upgrades a
-   `Calmfold.exe` Velopack install to `Ottero.exe` (same packId). Not run yet.
-2. Audit and rename the GitHub repos (`calmfold`, `calmfold-releases`,
-   `calmfold-site`) and the website domain (`calmfold.nexdark.com`, still
-   shown in Settings → About), then move the feed URLs in a later release while
-   the old URLs keep redirecting.
-3. Release 0.1.3 and prove a real installed v0.1.2 Calmfold → Ottero update on
-   both OSes. Existing Mac installs keep the folder name `Calmfold.app`.
-
-**v0.1.2 is published and immutable:**
-https://github.com/MohammedSafwan10/calmfold-releases/releases/tag/v0.1.2
-
-Final build source: 7d9b04f672bd66bcfab85d88c5523c5b44d3ea8e; successful run
-43918679795. All 11 uploaded assets match verified local SHA-256/size values.
-Public feed/signature/appcast/checksum bytes match; pinned feed signature passes.
-All five large package/source URLs are publicly reachable with correct lengths
-(HEAD checks, not complete public re-downloads). Exact application source TAR is
-attached; GitHub's automatic source archive in the downloads-only repo is metadata.
-The old v0.1.0/v0.1.1 source-repo release entries are removed as requested;
-tags/history retained. The downloads repository README now explains installation,
-source archives, license and signing boundaries. No further publication step is
-needed for this version. Never clobber immutable assets; use a new version.
-
-Both pinned signing keys are proven by final CI and local verification. The
-protected Sparkle seed lives outside the repo at
-~/.config/calmfold/release-keys/sparkle.key; never print or commit it. No system
-keychain or publisher signing identity was used. Release packages include GPL,
-third-party notices and exact source references. Actual packaged Mac launch and
-fresh isolated database creation pass; real user data was untouched.
-
-Install the official release once manually for native updates. Debug data remains
-separate; do not automatically migrate it. Windows portable installed upgrade is
-proven; Setup.exe per-user first install is not. Apple notarization/Windows
-publisher signing, remaining failure scenarios, metadata expiry/key rotation and
-automatic database rollback are not claimed complete. See plan 13.
-
-Everything in `docs/TASKS.md` is done except the 500 KB+ editor item in §1.
-Developer's first release and Workspace customization are implemented. General
-utilities, environment comparison, CLI injection and sync remain deferred.
-What's new has native version navigation, narrow-window dropdown, offline grouped
-notes and back/Escape; no media renderer yet (plan 14). No Coolify needed for
-bundled notes or GitHub-hosted updates. Website is still a scaffold: finish its
-pages/release metadata before deployment.
+- Check the v0.4.5 release workflow for macOS, Windows, and Android packages.
+  Verify their public download metadata after publication.
+- See the [roadmap](docs/roadmap.md) and the [feature plans](docs/plans/) for
+  remaining work.
 
 ## Known issues / risks
 
@@ -285,6 +66,13 @@ OTTERO_DEV_ROUTE=calendar OTTERO_DEV_CALENDAR=week cargo run  # debug: calendar 
 ```
 
 ## Log
+
+### 2026-12-02: Private notes
+
+- Added direct vault-backed note creation and browsing in Notes and Developer.
+- Tested the desktop paste, lock, reopen, and unlock flow, and cross-device
+  create/edit sync with checks for plaintext leakage into ordinary Notes.
+- Added stale-edit protection and retained encrypted project links on Android.
 
 ### 2026-11-24: Events & Habits sync payloads + sign-out sync cleanup
 

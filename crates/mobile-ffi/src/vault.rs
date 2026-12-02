@@ -24,8 +24,14 @@ use crate::error::MobileError;
 use crate::sync;
 
 fn enqueue_vault_item(store: &Store, sealed: &SealedItem) {
-    if let Some(device_id) = sync::active_device_id(store) {
-        let _ = enqueue_vault_item_change(store, &device_id, sealed, clock::now());
+    // A local vault must stay local even when the user syncs ordinary notes.
+    if let Ok(sync_state) = store.sync_state()
+        && !sync_state.device_id.is_empty()
+        && let Ok(Some(meta)) = store.vault_meta()
+        && let Some(account) = meta.account
+        && sync::derive_sync_account_id(&account.email) == sync_state.account_id
+    {
+        let _ = enqueue_vault_item_change(store, &sync_state.device_id, sealed, clock::now());
     }
 }
 
@@ -87,6 +93,7 @@ fn to_detail(item: &VaultItem) -> VaultEntryDetail {
     let f = item.fields();
     VaultEntryDetail {
         id: item.id().to_string(),
+        updated_at_millis: item.updated_at().as_millisecond(),
         kind: kind_code(item.kind()),
         title: item.title().to_owned(),
         username: f.username.clone(),
@@ -252,6 +259,7 @@ pub(crate) fn list_items(
     store: &Store,
     state: &VaultKeyState,
     query: Option<String>,
+    private_notes_only: bool,
 ) -> Result<Vec<VaultEntrySummary>, MobileError> {
     let key = state
         .key
@@ -269,6 +277,9 @@ pub(crate) fn list_items(
             continue;
         };
         if item.is_trashed() {
+            continue;
+        }
+        if private_notes_only && !item.fields().is_private_note() {
             continue;
         }
         if !q.is_empty() && item.matches(q).is_none() {
@@ -456,6 +467,7 @@ pub(crate) fn save_secure_note(
     id: Option<String>,
     title: String,
     mut notes: String,
+    expected_updated_at: Option<i64>,
 ) -> Result<VaultEntryDetail, MobileError> {
     let key = state
         .key
@@ -472,6 +484,12 @@ pub(crate) fn save_secure_note(
                 reason: "Vault item not found".into(),
             })?;
         let mut existing = open_item(key, &sealed)?;
+        if expected_updated_at.is_some_and(|stamp| stamp != sealed.updated_at)
+            || expected_updated_at.is_some() && existing.is_trashed()
+        {
+            notes.zeroize();
+            return Err(MobileError::StalePrivateNote);
+        }
         if existing.kind() != ItemKind::Note {
             notes.zeroize();
             return Err(MobileError::InvalidInput {

@@ -118,6 +118,7 @@ pub fn avatar(item: &VaultItem, size: Rems, cx: &App) -> impl IntoElement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneEvent {
+    PrivateEditFinished,
     Created(VaultItemId),
     Selected(VaultItemId),
     Removed,
@@ -243,6 +244,7 @@ impl Form {
             custom: Vec::new(),
             template: None,
             environment: None,
+            private_note_project: None,
         }
     }
 
@@ -254,6 +256,9 @@ impl Form {
 }
 
 pub struct VaultItemPane {
+    private_notes: bool,
+    private_note_project: Option<ottero_core::ProjectId>,
+    private_edit_stamp: Option<ottero_core::Timestamp>,
     environment: Entity<EnvironmentEditor>,
     environment_enabled: bool,
     library: Entity<Library>,
@@ -286,6 +291,9 @@ impl VaultItemPane {
         Self {
             environment,
             environment_enabled: false,
+            private_notes: false,
+            private_note_project: None,
+            private_edit_stamp: None,
             library,
             id: None,
             item: None,
@@ -311,6 +319,9 @@ impl VaultItemPane {
 
     /// Shows `id` (or nothing). Saving must succeed before replacing a draft.
     pub fn show(&mut self, id: Option<VaultItemId>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.private_notes && self.is_editing() {
+            return;
+        }
         let same = id == self.id;
         if !same && self.is_editing() {
             self.save(window, cx);
@@ -508,6 +519,21 @@ impl VaultItemPane {
         cx.notify();
     }
 
+    pub(super) fn configure_private_notes(&mut self, project: Option<ottero_core::ProjectId>) {
+        self.private_notes = true;
+        self.private_note_project = project;
+    }
+
+    pub(super) fn start_private_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_new(ItemKind::Note, window, cx);
+        self.form.title.update(cx, |input, cx| {
+            input.set_value("Private note", window, cx);
+        });
+        self.form
+            .notes
+            .update(cx, |input, cx| input.focus(window, cx));
+    }
+
     pub fn start_new(&mut self, kind: ItemKind, window: &mut Window, cx: &mut Context<Self>) {
         let template = match kind {
             ItemKind::Login => Template::Login,
@@ -558,6 +584,7 @@ impl VaultItemPane {
         });
         self.set_custom(&item.fields().custom, window, cx);
         self.template = item.fields().template;
+        self.private_edit_stamp = Some(item.updated_at());
         self.mode = Mode::Edit;
         self.error = None;
         self.form.title.update(cx, |i, cx| i.focus(window, cx));
@@ -577,6 +604,9 @@ impl VaultItemPane {
         self.form.clear(window, cx);
         self.clear_custom(window, cx);
         self.mode = Mode::Read;
+        if self.private_notes {
+            cx.emit(PaneEvent::PrivateEditFinished);
+        }
         self.error = None;
         self.update_ticker(window, cx);
         cx.notify();
@@ -589,7 +619,38 @@ impl VaultItemPane {
             Mode::Edit => self.item.as_ref().map_or(ItemKind::Login, VaultItem::kind),
             Mode::New(kind) => kind,
         };
+        if !self.library.read(cx).vault_is_unlocked() {
+            self.discard(window, cx);
+            return;
+        }
+        if self.private_notes && self.form.notes.read(cx).value().trim().is_empty() {
+            self.error = Some("Paste or type something to save.".into());
+            cx.notify();
+            return;
+        }
+        if self.private_notes
+            && self.mode == Mode::Edit
+            && self
+                .id
+                .and_then(|id| self.library.read(cx).vault_item(id))
+                .filter(|item| !item.is_trashed())
+                .map(|item| item.updated_at())
+                != self.private_edit_stamp
+        {
+            self.error = Some(
+                "This note changed. Copy your draft, then reopen the note before saving.".into(),
+            );
+            cx.notify();
+            return;
+        }
         let mut fields = self.form.read(kind, cx);
+        fields.private_note_project = match self.mode {
+            Mode::New(_) => self.private_note_project,
+            _ => self
+                .item
+                .as_ref()
+                .and_then(|item| item.fields().private_note_project),
+        };
         if self.environment_enabled {
             match self.environment.read(cx).document(cx) {
                 Ok(document) => fields.environment = Some(document),
@@ -633,6 +694,9 @@ impl VaultItemPane {
                 self.form.clear(window, cx);
                 self.clear_custom(window, cx);
                 self.mode = Mode::Read;
+                if self.private_notes {
+                    cx.emit(PaneEvent::PrivateEditFinished);
+                }
                 self.error = None;
                 if let Some(id) = created {
                     self.id = Some(id);
@@ -1127,16 +1191,47 @@ impl VaultItemPane {
             })
             .when(!f.notes.is_empty(), |s| {
                 s.child(
-                    v_flex().gap_2().child(section_label("Notes", cx)).child(
-                        div()
-                            .p_4()
-                            .rounded(theme.radius_lg)
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_sm()
-                            .whitespace_normal()
-                            .child(f.notes.clone()),
-                    ),
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            h_flex()
+                                .justify_between()
+                                .items_center()
+                                .child(section_label("Note", cx))
+                                .when(self.private_notes, |row| {
+                                    row.child(
+                                        Button::new("copy-private-note")
+                                            .small()
+                                            .ghost()
+                                            .label("Copy note")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                if let Some(item) =
+                                                    this.item.as_ref().filter(|_| {
+                                                        this.library.read(cx).vault_is_unlocked()
+                                                    })
+                                                {
+                                                    copy_field(
+                                                        "Note",
+                                                        item.fields().notes.clone(),
+                                                        true,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            })),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .p_4()
+                                .rounded(theme.radius_lg)
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_sm()
+                                .whitespace_normal()
+                                .child(f.notes.clone()),
+                        ),
                 )
             })
             .when(!f.tags.is_empty(), |s| {
@@ -1520,7 +1615,9 @@ impl VaultItemPane {
         if self.environment_enabled {
             rows.push(self.environment.clone().into_any_element());
         }
-        rows.push(self.custom_editor(cx));
+        if !self.private_notes {
+            rows.push(self.custom_editor(cx));
+        }
         rows.push(Self::form_row(
             if kind == ItemKind::Note {
                 "Note"
@@ -1530,13 +1627,16 @@ impl VaultItemPane {
             Textarea::new(&f.notes).into_any_element(),
             cx,
         ));
-        rows.push(Self::form_row(
-            "Tags",
-            Input::new(&f.tags).into_any_element(),
-            cx,
-        ));
+        if !self.private_notes {
+            rows.push(Self::form_row(
+                "Tags",
+                Input::new(&f.tags).into_any_element(),
+                cx,
+            ));
+        }
 
         let heading = match self.mode {
+            Mode::New(_) if self.private_notes => "New private note".to_owned(),
             Mode::New(k) => format!(
                 "New {}",
                 self.template
@@ -1548,7 +1648,7 @@ impl VaultItemPane {
         v_flex()
             .gap_5()
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" {
+                if e.keystroke.key == "escape" && !this.private_notes {
                     cx.stop_propagation();
                     this.cancel(window, cx);
                 }
@@ -1602,6 +1702,15 @@ impl VaultItemPane {
     }
 
     fn empty(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if self.private_notes {
+            return empty_state(
+                Lucide::LockKeyhole,
+                "Private notes",
+                "Open a note or use + to paste a new one.",
+                cx,
+            )
+            .into_any_element();
+        }
         let lib = self.library.read(cx);
         let total = lib.vault().count(crate::vault::VaultFilter::All);
         if total == 0 {

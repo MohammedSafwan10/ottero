@@ -11,6 +11,8 @@ pub enum MobileError {
     NotFound { reason: String },
     #[error("{reason}")]
     Storage { reason: String },
+    #[error("This note changed. Copy your draft and reopen the note before saving.")]
+    StalePrivateNote,
     #[error("Internal lock error")]
     LockPoisoned,
 }

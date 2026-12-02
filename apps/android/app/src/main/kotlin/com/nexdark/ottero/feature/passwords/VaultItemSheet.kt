@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -32,7 +33,9 @@ import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,9 +43,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,9 +56,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.compose.ui.window.DialogProperties
 import com.nexdark.ottero.core.async.runSuspendCatching
 import com.nexdark.ottero.core.bridge.OtteroEngine
 import com.nexdark.ottero.core.components.OtteroCard
+import uniffi.ottero_mobile_ffi.MobileException
 import com.nexdark.ottero.core.feedback.LocalOtteroFeedback
 import com.nexdark.ottero.core.prefs.LocalOtteroPrefs
 import com.nexdark.ottero.core.security.SensitiveClipboard
@@ -69,6 +77,7 @@ private val VaultKinds = listOf("login" to "Login", "card" to "Card", "note" to 
 fun VaultItemSheet(
     engine: OtteroEngine,
     existing: VaultEntryDetail?,
+    privateNote: Boolean = false,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalOtteroPalette.current
@@ -76,10 +85,9 @@ fun VaultItemSheet(
     val prefs = LocalOtteroPrefs.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val key = existing?.id ?: "new-vault-item"
-    var kind by remember(key) { mutableStateOf(existing?.kind ?: "login") }
+    var kind by remember(key) { mutableStateOf(if (privateNote) "note" else existing?.kind ?: "login") }
     var title by remember(key) { mutableStateOf(existing?.title.orEmpty()) }
     var username by remember(key) { mutableStateOf(existing?.username.orEmpty()) }
     var password by remember(key) { mutableStateOf(existing?.password.orEmpty()) }
@@ -93,6 +101,37 @@ fun VaultItemSheet(
     var showSecret by remember(key) { mutableStateOf(false) }
     var totpSnapshot by remember(key) { mutableStateOf<TotpCodeSnapshot?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val dirty by rememberUpdatedState(
+        privateNote && (title != existing?.title.orEmpty() || notes != existing?.notes.orEmpty()),
+    )
+    val saving by rememberUpdatedState(busy)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            when {
+                target != SheetValue.Hidden -> true
+                saving -> false
+                dirty -> {
+                    confirmDiscard = true
+                    false
+                }
+                else -> true
+            }
+        },
+    )
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Discard unsaved changes?") },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Discard") } },
+            dismissButton = {
+                TextButton(onClick = { confirmDiscard = false }) { Text("Keep editing") }
+            },
+            properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        )
+    }
 
     LaunchedEffect(kind, totpSecret) {
         if (kind != "login" || totpSecret.isBlank()) {
@@ -113,9 +152,18 @@ fun VaultItemSheet(
         focusedTextColor = palette.ink,
         unfocusedTextColor = palette.ink,
     )
+    val noteFocus = remember { FocusRequester() }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (!busy) {
+                if (dirty) {
+                    confirmDiscard = true
+                } else {
+                    onDismiss()
+                }
+            }
+        },
         sheetState = sheetState,
         containerColor = palette.canvas,
         properties = ModalBottomSheetProperties(securePolicy = SecureFlagPolicy.SecureOn),
@@ -129,13 +177,22 @@ fun VaultItemSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (privateNote && existing == null) {
+                LaunchedEffect(Unit) { noteFocus.requestFocus() }
+            }
             Text(
-                text = if (existing == null) "New vault item" else "Edit ${VaultKinds.firstOrNull { it.first == kind }?.second?.lowercase() ?: "item"}",
+                text = if (privateNote) {
+                    if (existing == null) "New private note" else "Private note"
+                } else if (existing == null) {
+                    "New vault item"
+                } else {
+                    "Edit ${VaultKinds.firstOrNull { it.first == kind }?.second?.lowercase() ?: "item"}"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = palette.ink,
             )
 
-            if (existing == null) {
+            if (existing == null && !privateNote) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     VaultKinds.forEach { (code, label) ->
                         FilterChip(
@@ -157,7 +214,12 @@ fun VaultItemSheet(
                 value = title,
                 onValueChange = { title = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Title") },
+                label = { Text(if (privateNote) "Title (optional)" else "Title") },
+                keyboardOptions = if (privateNote) {
+                    KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+                } else {
+                    KeyboardOptions.Default
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 colors = fieldColors,
@@ -363,8 +425,30 @@ fun VaultItemSheet(
             OutlinedTextField(
                 value = notes,
                 onValueChange = { notes = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(if (kind == "note") "Secure note" else "Notes") },
+                modifier = Modifier.fillMaxWidth().focusRequester(noteFocus),
+                label = { Text(if (kind == "note") "Note" else "Notes") },
+                trailingIcon = if (privateNote && notes.isNotEmpty()) {
+                    {
+                        IconButton(onClick = {
+                            SensitiveClipboard.copySecret(context, "Private note", notes, prefs.clipboardClearSeconds)
+                            feedback.info("Private note copied")
+                        }) {
+                            Icon(Icons.Outlined.ContentCopy, contentDescription = "Copy private note")
+                        }
+                    }
+                } else {
+                    null
+                },
+                placeholder = if (privateNote) {
+                    { Text("Paste or write anything here") }
+                } else {
+                    null
+                },
+                keyboardOptions = if (privateNote) {
+                    KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+                } else {
+                    KeyboardOptions.Default
+                },
                 minLines = if (kind == "note") 4 else 2,
                 maxLines = if (kind == "note") 10 else 4,
                 shape = RoundedCornerShape(12.dp),
@@ -390,7 +474,7 @@ fun VaultItemSheet(
                                     }
                                     .onFailure {
                                         busy = false
-                                        feedback.error(it.message ?: "Could not delete item")
+                                        feedback.error(if (privateNote) "Could not delete the private note." else it.message ?: "Could not delete item")
                                     }
                             }
                         },
@@ -401,7 +485,7 @@ fun VaultItemSheet(
                 }
 
                 Button(
-                    enabled = !busy && title.isNotBlank(),
+                    enabled = !busy && if (privateNote) notes.isNotBlank() else title.isNotBlank(),
                     onClick = {
                         busy = true
                         scope.launch {
@@ -418,8 +502,9 @@ fun VaultItemSheet(
                                     )
                                     "note" -> engine.vaultSaveSecureNote(
                                         id = existing?.id,
-                                        title = title.trim(),
+                                        title = if (privateNote) title.trim().ifEmpty { "Private note" } else title.trim(),
                                         notes = notes,
+                                        expectedUpdatedAt = if (privateNote) existing?.updatedAtMillis else null,
                                     )
                                     else -> engine.vaultSaveLogin(
                                         id = existing?.id,
@@ -435,7 +520,14 @@ fun VaultItemSheet(
                                 onDismiss()
                             }.onFailure {
                                 busy = false
-                                feedback.error(it.message ?: "Could not save item")
+                                feedback.error(
+                                    when {
+                                        it is MobileException.StalePrivateNote ->
+                                            "This note changed. Copy your draft and reopen the note before saving."
+                                        privateNote -> "Could not save the private note. Check the title and note length."
+                                        else -> it.message ?: "Could not save item"
+                                    },
+                                )
                             }
                         }
                     },

@@ -10,6 +10,9 @@ actions!(
     [
         OpenCommandPalette,
         NewNote,
+        NewPrivateNote,
+        OpenPrivateNotes,
+        OpenProjectPrivateNotes,
         NewTask,
         GoToday,
         GoNotes,
@@ -412,6 +415,7 @@ pub fn set_menus(cx: &mut App) {
         ]),
         Menu::new("File").items([
             MenuItem::action("New Note", NewNote),
+            MenuItem::action("New Private Note", NewPrivateNote),
             MenuItem::action("New Task", NewTask),
             MenuItem::action("New Event", NewEvent),
             MenuItem::action("New Habit", NewHabit),
