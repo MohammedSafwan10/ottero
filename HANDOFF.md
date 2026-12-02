@@ -15,13 +15,17 @@ Overwrite **Current state** and **Next steps** every session. Append to the log.
 - Android release packaging checks the signing certificate, package name, and
   version against the existing direct-update channel. The release workflow
   builds the native packages and publishes them with verified update metadata.
+- The 0.4.5 release is published for Apple Silicon macOS, Windows x64 and
+  Android direct distribution. The public update catalog signature and all
+  release checksums were verified. The published Mac app starts with a fresh
+  library. The Windows and Mac native updater integration checks passed.
+  Android's in-app upgrade from 0.4.4 to 0.4.5 was verified on an emulator
+  with an existing note kept intact.
 - The workspace quality gate passes. The two-device test covers create, edit,
   ciphertext storage and transfer, and preservation of the project association.
 
 ## Next steps
 
-- Check the v0.4.5 release workflow for macOS, Windows, and Android packages.
-  Verify their public download metadata after publication.
 - See the [roadmap](docs/roadmap.md) and the [feature plans](docs/plans/) for
   remaining work.
 
