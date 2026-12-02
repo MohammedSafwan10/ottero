@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["holidays==0.108"]
+# dependencies = ["holidays==0.110"]
 # ///
 """Regenerates crates/core/data/holidays.txt, the bundled holiday table.
 
