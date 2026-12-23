@@ -3,6 +3,7 @@
   <h1>Ottero</h1>
   <p>Notes, tasks, calendar, habits, focus and passwords.<br>Local-first. Native. Made for macOS, Windows and Android.</p>
   <p>
+    <a href="https://ottero.nexdark.com">Website</a> ·
     <a href="https://github.com/MohammedSafwan10/ottero-releases/releases/latest">Download</a> ·
     <a href="CONTRIBUTING.md">Contribute</a> ·
     <a href="docs/roadmap.md">Roadmap</a> ·
@@ -98,4 +99,4 @@ fonts and icons retain their own terms; see [NOTICE](NOTICE) and the bundled
 third-party notices. The license does not grant trademark rights or imply
 endorsement of a fork.
 
-Made by **Nexdark Labs**.
+Made by [**NexDark Labs**](https://nexdark.com).
